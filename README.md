@@ -26,7 +26,7 @@ node --check worker.js
 
 - Worker с именем `rysiny-kod`.
 - D1 database с именем `rysiny-kod`, привязанная как `DB`.
-- Для Preview используется отдельная D1 `rysiny-kod-preview`, задаваемая через `preview_database_id` в том же блоке `[[d1_databases]]`.
+- Для Worker Previews используется отдельная D1 `rysiny-kod-preview`, заданная в отдельном блоке `[[previews.d1_databases]]`; production D1 остаётся в `[[d1_databases]]`.
 - Static Assets directory `public`, binding `ASSETS`.
 - Secret `ADMIN_PASSWORD` в Production.
 - Схема БД из `schema.sql` и применённые миграции из `migrations/`.
