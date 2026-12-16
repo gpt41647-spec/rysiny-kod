@@ -10,7 +10,7 @@ const QUESTIONS = [
 ["По итогам сезона 2025/26 участники «Рысей» показали отличные результаты в соревнованиях по карате. Сколько первых мест удалось завоевать?",["4","5","6","7"],2,"6 первых, 5 вторых и 2 третьих места."],
 ["У «Рысей» есть две песни — «Метель» и «На Север». Они связаны между собой общей идеей, но каждая отвечает за свой этап. Как правильно распределены их смыслы?",["«Метель» — о честном принятии своих трудностей, «На Север» — о движении к личной цели.","«Метель» — о единстве команды, «На Север» — о победах факультета.","«Метель» — о движении к мечте, «На Север» — о преодолении прошлого.","«Метель» — о посвящении, «На Север» — о наставничестве."],0,"Сначала честность перед собой, затем движение к цели."]
 ];
-const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Cache-Control":"no-store"}});
+const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const norm=s=>s.trim().replace(/\s+/g," ").toLocaleLowerCase("ru");
 async function state(env){
  let s=await env.DB.prepare("SELECT * FROM state WHERE id=1").first();
