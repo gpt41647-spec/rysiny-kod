@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: rysiny-kod
+    runtime: docker
+    plan: starter
+    healthCheckPath: /healthz
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: DB_PATH
+        value: /data/game.db
+      - key: ADMIN_PASSWORD
+        generateValue: true
+    disk:
+      name: rysiny-kod-data
+      mountPath: /data
+      sizeGB: 1
