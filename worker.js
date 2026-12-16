@@ -10,8 +10,7 @@ const QUESTIONS = [
 ["По итогам сезона 2025/26 участники «Рысей» показали отличные результаты в соревнованиях по карате. Сколько первых мест удалось завоевать?",["4","5","6","7"],2,"6 первых, 5 вторых и 2 третьих места."],
 ["У «Рысей» есть две песни — «Метель» и «На Север». Они связаны между собой общей идеей, но каждая отвечает за свой этап. Как правильно распределены их смыслы?",["«Метель» — о честном принятии своих трудностей, «На Север» — о движении к личной цели.","«Метель» — о единстве команды, «На Север» — о победах факультета.","«Метель» — о движении к мечте, «На Север» — о преодолении прошлого.","«Метель» — о посвящении, «На Север» — о наставничестве."],0,"Сначала честность перед собой, затем движение к цели."]
 ];
-const cors={ "Access-Control-Allow-Origin":"*", "Access-Control-Allow-Headers":"Content-Type, X-Player, Authorization", "Access-Control-Allow-Methods":"GET,POST,OPTIONS" };
-const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{...cors,"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store"}});
+const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Cache-Control":"no-store"}});
 const norm=s=>s.trim().replace(/\s+/g," ").toLocaleLowerCase("ru");
 async function state(env){
  let s=await env.DB.prepare("SELECT * FROM state WHERE id=1").first();
@@ -24,7 +23,7 @@ async function leaders(env){
 }
 async function handle(request,env){
  const u=new URL(request.url),path=u.pathname;
- if(request.method==="OPTIONS")return new Response(null,{headers:cors});
+ if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(path==="/healthz")return json({ok:true});
  if(path==="/api/login"&&request.method==="POST"){
   const d=await request.json();if(!env.ADMIN_PASSWORD||d.password!==env.ADMIN_PASSWORD)return json({error:"Неверный пароль"},403);
@@ -59,7 +58,7 @@ async function handle(request,env){
   if(path==="/api/export"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
    const r=await leaders(env),csv=["ФИО,Баллы,Время",...r.map(x=>'"'+String(x.name).replace(/"/g,'""')+'",'+x.score+','+x.elapsed)].join("\r\n");
-   return new Response("\ufeff"+csv,{headers:{...cors,"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=rysiny-kod.csv"}});
+   return new Response("\ufeff"+csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=rysiny-kod.csv","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(path==="/api/control"&&request.method==="POST"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
@@ -75,7 +74,14 @@ async function handle(request,env){
   }
   return json({error:"Not found"},404);
  }
- return env.ASSETS.fetch(request);
+ const assetResponse=await env.ASSETS.fetch(request);
+ const headers=new Headers(assetResponse.headers);
+ headers.set("X-Content-Type-Options","nosniff");
+ headers.set("Referrer-Policy","strict-origin-when-cross-origin");
+ headers.set("X-Frame-Options","DENY");
+ headers.set("Permissions-Policy","camera=(), microphone=(), geolocation=()");
+ headers.set("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://api.qrserver.com; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'");
+ return new Response(assetResponse.body,{status:assetResponse.status,statusText:assetResponse.statusText,headers});
 }
 async function isAdmin(req,env){const t=(req.headers.get("Authorization")||"").replace(/^Bearer /,"");return !!t&&!!await env.DB.prepare("SELECT token FROM admin_sessions WHERE token=? AND expires>?").bind(t,Date.now()).first();}
 export default {fetch:handle};
