@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 WORKDIR /app
-COPY app.py index.html logo.webp ./
+COPY app.py index.html ./
 ENV PORT=8080 DB_PATH=/data/game.db
 RUN mkdir -p /data
 EXPOSE 8080
