@@ -1,0 +1,50 @@
+name: Worker checks
+
+on:
+  push:
+    branches:
+      - main
+      - audit/**
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Check Cloudflare Worker syntax
+        run: node --input-type=module --check < worker.js
+      - name: Validate D1 schema and migrations
+        run: |
+          python3 - <<'PY'
+          import sqlite3
+          from pathlib import Path
+          db = sqlite3.connect(":memory:")
+          db.executescript(Path("schema.sql").read_text(encoding="utf-8"))
+          for migration in sorted(Path("migrations").glob("[0-9][0-9][0-9][0-9]_*.sql")):
+              db.executescript(migration.read_text(encoding="utf-8"))
+          rows = db.execute(Path("migrations/verify_schema.sql").read_text(encoding="utf-8")).fetchall()
+          missing = [f"{table}.{column}" for table, column, status in rows if status != "OK"]
+          if missing:
+              raise SystemExit("Missing required D1 columns: " + ", ".join(missing))
+          print(f"Validated {len(rows)} required columns against schema + migrations.")
+          PY
+      - name: Check browser client syntax
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          html = Path("public/index.html").read_text(encoding="utf-8")
+          scripts = re.findall(r"<script(?:\s[^>]*)?>(.*?)</script>", html, flags=re.S|re.I)
+          if not scripts:
+              raise SystemExit("No inline script found")
+          Path("/tmp/client.js").write_text("\n".join(scripts), encoding="utf-8")
+          PY
+          node --check /tmp/client.js

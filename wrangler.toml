@@ -11,3 +11,8 @@ not_found_handling = "single-page-application"
 binding = "DB"
 database_name = "rysiny-kod"
 database_id = "ad52aaa8-6b62-45a7-bee8-73f852ec3db7"
+
+[[previews.d1_databases]]
+binding = "DB"
+database_name = "rysiny-kod-preview"
+database_id = "03b00a94-9fa8-474e-b93d-750e5484ce41"

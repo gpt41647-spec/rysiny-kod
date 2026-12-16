@@ -12,13 +12,43 @@ const QUESTIONS = [
 ];
 const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
 const norm=s=>s.trim().replace(/\s+/g," ").toLocaleLowerCase("ru");
+async function readBody(request){
+ const declared=Number(request.headers.get("Content-Length")||0);
+ if(Number.isFinite(declared)&&declared>8192)return null;
+ const reader=request.body?.getReader();
+ if(!reader)return null;
+ const chunks=[];let size=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>8192){await reader.cancel();return null;}
+   chunks.push(value);
+  }
+ }catch{return null;}
+ const bytes=new Uint8Array(size);let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));return value&&typeof value==="object"&&!Array.isArray(value)?value:null;}catch{return null;}
+}
+function constantTimeEqual(left,right){
+ const a=new TextEncoder().encode(String(left)),b=new TextEncoder().encode(String(right));
+ let diff=a.length^b.length;
+ for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a[i]||0)^(b[i]||0);
+ return diff===0;
+}
+function csvField(value){
+ let text=String(value??"");
+ if(/^[\s\uFEFF]*[=+\-@]/u.test(text))text="'"+text;
+ return '"'+text.replace(/"/g,'""')+'"';
+}
 async function state(env){
  let s=await env.DB.prepare("SELECT * FROM state WHERE id=1").first();
  if(s.phase==="question" && Date.now()/1000>=s.deadline){await env.DB.prepare("UPDATE state SET phase='stats' WHERE id=1").run();s.phase="stats";}
  return s;
 }
 async function leaders(env){
- const {results}=await env.DB.prepare("SELECT p.id,p.name,COALESCE(SUM(CASE WHEN a.answer=q.correct THEN 1000 ELSE 0 END),0) score,COALESCE(SUM(a.elapsed),0) elapsed FROM players p LEFT JOIN answers a ON a.player_id=p.id LEFT JOIN question_keys q ON q.q=a.q GROUP BY p.id ORDER BY score DESC,elapsed ASC,name ASC").all();
+ const {results}=await env.DB.prepare("SELECT p.id,p.name,COALESCE(SUM(CASE WHEN a.answer=q.correct THEN 1000 ELSE 0 END),0) score,COALESCE(SUM(a.elapsed),0)+(10-COUNT(a.q))*30 elapsed FROM players p LEFT JOIN answers a ON a.player_id=p.id LEFT JOIN question_keys q ON q.q=a.q GROUP BY p.id ORDER BY score DESC,elapsed ASC,name ASC").all();
  return results||[];
 }
 async function handle(request,env){
@@ -26,25 +56,25 @@ async function handle(request,env){
  if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(path==="/healthz")return json({ok:true});
  if(path==="/api/login"&&request.method==="POST"){
-  const d=await request.json();if(!env.ADMIN_PASSWORD||d.password!==env.ADMIN_PASSWORD)return json({error:"Неверный пароль"},403);
+  const d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);if(!env.ADMIN_PASSWORD||!constantTimeEqual(d.password,env.ADMIN_PASSWORD))return json({error:"Неверный пароль"},403);
   const bytes=crypto.getRandomValues(new Uint8Array(24));const token=btoa(String.fromCharCode(...bytes)).replace(/=/g,"");
-  await env.DB.prepare("INSERT INTO admin_sessions(token,expires) VALUES(?,?)").bind(token,Date.now()+86400000).run();return json({token});
+  await env.DB.prepare("DELETE FROM admin_sessions WHERE expires<=?").bind(Date.now()).run();await env.DB.prepare("INSERT INTO admin_sessions(token,expires) VALUES(?,?)").bind(token,Date.now()+86400000).run();return json({token});
  }
  if(path.startsWith("/api/")){
   if(path==="/api/join"&&request.method==="POST"){
-   const s=await state(env),d=await request.json(),name=String(d.name||"").trim().replace(/\s+/g," ");
+   const s=await state(env),d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);const name=String(d.name||"").trim().replace(/\s+/g," ");
    if(s.phase!=="lobby"||name.length<2||name.length>80)return json({error:"Регистрация закрыта или имя некорректно"},400);
    const id=crypto.randomUUID();
-   try{await env.DB.batch([env.DB.prepare("INSERT INTO players(id,name,norm) VALUES(?,?,?)").bind(id,name,norm(name)),env.DB.prepare("UPDATE state SET player_count=player_count+1 WHERE id=1")])}catch{return json({error:"Участник с таким ФИО уже зарегистрирован"},409)}
+   try{await env.DB.batch([env.DB.prepare("INSERT INTO players(id,name,norm) VALUES(?,?,?)").bind(id,name,norm(name)),env.DB.prepare("UPDATE state SET player_count=player_count+1 WHERE id=1")])}catch(e){if(String(e?.message||e).includes("UNIQUE constraint failed: players.norm"))return json({error:"Участник с таким ФИО уже зарегистрирован"},409);return json({error:"Не удалось зарегистрировать участника. Повторите попытку."},503)}
    return json({token:id});
   }
   if(path==="/api/answer"&&request.method==="POST"){
-   const s=await state(env),d=await request.json(),id=request.headers.get("X-Player"),now=Date.now()/1000;
+   const s=await state(env),d=await readBody(request),id=request.headers.get("X-Player"),now=Date.now()/1000;if(!d)return json({error:"Некорректный запрос"},400);
    if(s.phase!=="question"||d.q!==s.q||now>=s.deadline||!Number.isInteger(d.a)||d.a<0||d.a>3||!await env.DB.prepare("SELECT id FROM players WHERE id=?").bind(id).first())return json({error:"Ответ сейчас недоступен"},400);
-   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1,question_answer_count=question_answer_count+1 WHERE id=1")])}catch{return json({error:"Ответ уже принят"},409)}
+   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1,question_answer_count=question_answer_count+1 WHERE id=1")])}catch(e){if(String(e?.message||e).includes("UNIQUE constraint failed: answers.player_id, answers.q"))return json({error:"Ответ уже принят"},409);return json({error:"Не удалось сохранить ответ. Повторите попытку."},503)}
    return json({ok:true});
   }
-  if(path==="/api/state"){
+  if(path==="/api/state"&&request.method==="GET"){
    const s=await state(env),id=request.headers.get("X-Player"),q=s.q;
    const finalRows=s.phase==="final"?(s.final_leaders?JSON.parse(s.final_leaders):[]):null;
    const p=s.phase==="final"?(id&&finalRows.some(x=>x.id===id)?{name:true}:null):(id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null);
@@ -55,14 +85,14 @@ async function handle(request,env){
    if(s.phase==="final"){const r=finalRows||[];out.leaders=r.slice(0,s.top);const place=r.findIndex(x=>x.id===id)+1;out.personal=place>0?{score:r[place-1].score,place}:null;}
    return json(out);
   }
-  if(path==="/api/export"){
+  if(path==="/api/export"&&request.method==="GET"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
-   const r=await leaders(env),csv=["ФИО,Баллы,Время",...r.map(x=>'"'+String(x.name).replace(/"/g,'""')+'",'+x.score+','+x.elapsed)].join("\r\n");
+   const r=await leaders(env),csv=["ФИО,Баллы,Время",...r.map(x=>[csvField(x.name),x.score,x.elapsed].join(","))].join("\r\n");
    return new Response("\ufeff"+csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=rysiny-kod.csv","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
   }
   if(path==="/api/control"&&request.method==="POST"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
-   const d=await request.json(),s=await state(env),now=Date.now()/1000;
+   const d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);const s=await state(env),now=Date.now()/1000;
    if(d.action==="next"&&(s.phase==="lobby"||s.phase==="reveal")&&s.q<9)await env.DB.prepare("UPDATE state SET phase='question',q=?,deadline=?,question_answer_count=0 WHERE id=1").bind(s.q+1,now+30).run();
    else if(d.action==="close"&&s.phase==="question")await env.DB.prepare("UPDATE state SET phase='stats' WHERE id=1").run();
    else if(d.action==="reveal"&&s.phase==="stats")await env.DB.prepare("UPDATE state SET phase='reveal' WHERE id=1").run();
