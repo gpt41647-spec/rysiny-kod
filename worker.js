@@ -42,12 +42,12 @@ async function handle(request,env){
   if(path==="/api/answer"&&request.method==="POST"){
    const s=await state(env),d=await request.json(),id=request.headers.get("X-Player"),now=Date.now()/1000;
    if(s.phase!=="question"||d.q!==s.q||now>=s.deadline||!Number.isInteger(d.a)||d.a<0||d.a>3||!await env.DB.prepare("SELECT id FROM players WHERE id=?").bind(id).first())return json({error:"Ответ сейчас недоступен"},400);
-   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1 WHERE id=1")])}catch{return json({error:"Ответ уже принят"},409)}
+   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1,question_answer_count=question_answer_count+1 WHERE id=1")])}catch{return json({error:"Ответ уже принят"},409)}
    return json({ok:true});
   }
   if(path==="/api/state"){
    const s=await state(env),id=request.headers.get("X-Player"),p=id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null,q=s.q;
-   const out={phase:s.phase,q,deadline:s.deadline,now:Date.now()/1000,top:s.top,count:s.player_count||0,joined:!!p,answered:s.answer_count||0};
+   const out={phase:s.phase,q,deadline:s.deadline,now:Date.now()/1000,top:s.top,count:s.player_count||0,joined:!!p,answered:s.question_answer_count||0};
    if(q>=0){out.question=QUESTIONS[q][0];out.options=QUESTIONS[q][1];const a=id?await env.DB.prepare("SELECT answer FROM answers WHERE player_id=? AND q=?").bind(id,q).first():null;out.selected=a?a.answer:null;
     if(["stats","reveal","final"].includes(s.phase)){const {results}=await env.DB.prepare("SELECT answer,COUNT(*) n FROM answers WHERE q=? GROUP BY answer").bind(q).all();out.counts=[0,0,0,0];for(const x of results)out.counts[x.answer]=x.n;}
     if(["reveal","final"].includes(s.phase)){out.correct=QUESTIONS[q][2];out.explanation=QUESTIONS[q][3];}}
@@ -62,12 +62,12 @@ async function handle(request,env){
   if(path==="/api/control"&&request.method==="POST"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
    const d=await request.json(),s=await state(env),now=Date.now()/1000;
-   if(d.action==="next"&&(s.phase==="lobby"||s.phase==="reveal")&&s.q<9)await env.DB.prepare("UPDATE state SET phase='question',q=?,deadline=? WHERE id=1").bind(s.q+1,now+30).run();
+   if(d.action==="next"&&(s.phase==="lobby"||s.phase==="reveal")&&s.q<9)await env.DB.prepare("UPDATE state SET phase='question',q=?,deadline=?,question_answer_count=0 WHERE id=1").bind(s.q+1,now+30).run();
    else if(d.action==="close"&&s.phase==="question")await env.DB.prepare("UPDATE state SET phase='stats' WHERE id=1").run();
    else if(d.action==="reveal"&&s.phase==="stats")await env.DB.prepare("UPDATE state SET phase='reveal' WHERE id=1").run();
    else if(d.action==="final"&&s.phase==="reveal"&&s.q===9)await env.DB.prepare("UPDATE state SET phase='final' WHERE id=1").run();
    else if(d.action==="top")await env.DB.prepare("UPDATE state SET top=? WHERE id=1").bind(Math.max(1,Math.min(150,Number(d.value)||5))).run();
-   else if(d.action==="reset"){await env.DB.batch([env.DB.prepare("DELETE FROM answers"),env.DB.prepare("DELETE FROM players"),env.DB.prepare("UPDATE state SET phase='lobby',q=-1,deadline=0,player_count=0,answer_count=0 WHERE id=1")]);}
+   else if(d.action==="reset"){await env.DB.batch([env.DB.prepare("DELETE FROM answers"),env.DB.prepare("DELETE FROM players"),env.DB.prepare("UPDATE state SET phase='lobby',q=-1,deadline=0,player_count=0,answer_count=0,question_answer_count=0 WHERE id=1")]);}
    else return json({error:"Действие недоступно"},400);
    return json({ok:true});
   }
