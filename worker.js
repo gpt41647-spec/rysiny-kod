@@ -29,7 +29,7 @@ async function readBody(request){
  }catch{return null;}
  const bytes=new Uint8Array(size);let offset=0;
  for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
- try{const value=JSON.parse(new TextDecoder().decode(bytes));return value&&typeof value==="object"&&!Array.isArray(value)?value:null;}catch{return null;}
+ try{const value=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(bytes));return value&&typeof value==="object"&&!Array.isArray(value)?value:null;}catch{return null;}
 }
 function constantTimeEqual(left,right){
  const a=new TextEncoder().encode(String(left)),b=new TextEncoder().encode(String(right));
@@ -65,16 +65,16 @@ async function handle(request,env){
    const s=await state(env),d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);const name=String(d.name||"").trim().replace(/\s+/g," ");
    if(s.phase!=="lobby"||name.length<2||name.length>80)return json({error:"Регистрация закрыта или имя некорректно"},400);
    const id=crypto.randomUUID();
-   try{await env.DB.batch([env.DB.prepare("INSERT INTO players(id,name,norm) VALUES(?,?,?)").bind(id,name,norm(name)),env.DB.prepare("UPDATE state SET player_count=player_count+1 WHERE id=1")])}catch{return json({error:"Участник с таким ФИО уже зарегистрирован"},409)}
+   try{await env.DB.batch([env.DB.prepare("INSERT INTO players(id,name,norm) VALUES(?,?,?)").bind(id,name,norm(name)),env.DB.prepare("UPDATE state SET player_count=player_count+1 WHERE id=1")])}catch(e){if(String(e?.message||e).includes("UNIQUE constraint failed: players.norm"))return json({error:"Участник с таким ФИО уже зарегистрирован"},409);return json({error:"Не удалось зарегистрировать участника. Повторите попытку."},503)}
    return json({token:id});
   }
   if(path==="/api/answer"&&request.method==="POST"){
    const s=await state(env),d=await readBody(request),id=request.headers.get("X-Player"),now=Date.now()/1000;if(!d)return json({error:"Некорректный запрос"},400);
    if(s.phase!=="question"||d.q!==s.q||now>=s.deadline||!Number.isInteger(d.a)||d.a<0||d.a>3||!await env.DB.prepare("SELECT id FROM players WHERE id=?").bind(id).first())return json({error:"Ответ сейчас недоступен"},400);
-   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1,question_answer_count=question_answer_count+1 WHERE id=1")])}catch{return json({error:"Ответ уже принят"},409)}
+   try{await env.DB.batch([env.DB.prepare("INSERT INTO answers(player_id,q,answer,elapsed) VALUES(?,?,?,?)").bind(id,s.q,d.a,Math.max(0,30-(s.deadline-now))),env.DB.prepare("UPDATE state SET answer_count=answer_count+1,question_answer_count=question_answer_count+1 WHERE id=1")])}catch(e){if(String(e?.message||e).includes("UNIQUE constraint failed: answers.player_id, answers.q"))return json({error:"Ответ уже принят"},409);return json({error:"Не удалось сохранить ответ. Повторите попытку."},503)}
    return json({ok:true});
   }
-  if(path==="/api/state"){
+  if(path==="/api/state"&&request.method==="GET"){
    const s=await state(env),id=request.headers.get("X-Player"),q=s.q;
    const finalRows=s.phase==="final"?(s.final_leaders?JSON.parse(s.final_leaders):[]):null;
    const p=s.phase==="final"?(id&&finalRows.some(x=>x.id===id)?{name:true}:null):(id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null);
@@ -85,7 +85,7 @@ async function handle(request,env){
    if(s.phase==="final"){const r=finalRows||[];out.leaders=r.slice(0,s.top);const place=r.findIndex(x=>x.id===id)+1;out.personal=place>0?{score:r[place-1].score,place}:null;}
    return json(out);
   }
-  if(path==="/api/export"){
+  if(path==="/api/export"&&request.method==="GET"){
    if(!await isAdmin(request,env))return json({error:"Нет доступа"},403);
    const r=await leaders(env),csv=["ФИО,Баллы,Время",...r.map(x=>[csvField(x.name),x.score,x.elapsed].join(","))].join("\r\n");
    return new Response("\ufeff"+csv,{headers:{"Content-Type":"text/csv; charset=utf-8","Content-Disposition":"attachment; filename=rysiny-kod.csv","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
