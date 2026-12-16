@@ -14,14 +14,32 @@ const json=(x,s=200)=>new Response(JSON.stringify(x),{status:s,headers:{"Content
 const norm=s=>s.trim().replace(/\s+/g," ").toLocaleLowerCase("ru");
 async function readBody(request){
  const declared=Number(request.headers.get("Content-Length")||0);
- if(declared>8192)return null;
- const raw=await request.text();
- if(new TextEncoder().encode(raw).length>8192)return null;
- try{const value=JSON.parse(raw);return value&&typeof value==="object"&&!Array.isArray(value)?value:null;}catch{return null;}
+ if(Number.isFinite(declared)&&declared>8192)return null;
+ const reader=request.body?.getReader();
+ if(!reader)return null;
+ const chunks=[];let size=0;
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   size+=value.byteLength;
+   if(size>8192){await reader.cancel();return null;}
+   chunks.push(value);
+  }
+ }catch{return null;}
+ const bytes=new Uint8Array(size);let offset=0;
+ for(const chunk of chunks){bytes.set(chunk,offset);offset+=chunk.byteLength;}
+ try{const value=JSON.parse(new TextDecoder().decode(bytes));return value&&typeof value==="object"&&!Array.isArray(value)?value:null;}catch{return null;}
+}
+function constantTimeEqual(left,right){
+ const a=new TextEncoder().encode(String(left)),b=new TextEncoder().encode(String(right));
+ let diff=a.length^b.length;
+ for(let i=0;i<Math.max(a.length,b.length);i++)diff|=(a[i]||0)^(b[i]||0);
+ return diff===0;
 }
 function csvField(value){
  let text=String(value??"");
- if(/^[\u0000-\u0020]*[=+\-@]/.test(text))text="'"+text;
+ if(/^[\s\uFEFF]*[=+\-@]/u.test(text))text="'"+text;
  return '"'+text.replace(/"/g,'""')+'"';
 }
 async function state(env){
@@ -38,7 +56,7 @@ async function handle(request,env){
  if(request.method==="OPTIONS")return new Response(null,{status:204});
  if(path==="/healthz")return json({ok:true});
  if(path==="/api/login"&&request.method==="POST"){
-  const d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);if(!env.ADMIN_PASSWORD||d.password!==env.ADMIN_PASSWORD)return json({error:"Неверный пароль"},403);
+  const d=await readBody(request);if(!d)return json({error:"Некорректный запрос"},400);if(!env.ADMIN_PASSWORD||!constantTimeEqual(d.password,env.ADMIN_PASSWORD))return json({error:"Неверный пароль"},403);
   const bytes=crypto.getRandomValues(new Uint8Array(24));const token=btoa(String.fromCharCode(...bytes)).replace(/=/g,"");
   await env.DB.prepare("DELETE FROM admin_sessions WHERE expires<=?").bind(Date.now()).run();await env.DB.prepare("INSERT INTO admin_sessions(token,expires) VALUES(?,?)").bind(token,Date.now()+86400000).run();return json({token});
  }
