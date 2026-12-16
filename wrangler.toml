@@ -10,4 +10,4 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "rysiny-kod"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "ad52aaa8-6b62-45a7-bee8-73f852ec3db7"
