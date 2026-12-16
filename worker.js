@@ -46,12 +46,14 @@ async function handle(request,env){
    return json({ok:true});
   }
   if(path==="/api/state"){
-   const s=await state(env),id=request.headers.get("X-Player"),p=id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null,q=s.q;
+   const s=await state(env),id=request.headers.get("X-Player"),q=s.q;
+   const finalRows=s.phase==="final"?(s.final_leaders?JSON.parse(s.final_leaders):[]):null;
+   const p=s.phase==="final"?(id&&finalRows.some(x=>x.id===id)?{name:true}:null):(id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null);
    const out={phase:s.phase,q,deadline:s.deadline,now:Date.now()/1000,top:s.top,count:s.player_count||0,joined:!!p,answered:s.question_answer_count||0};
    if(q>=0){out.question=QUESTIONS[q][0];out.options=QUESTIONS[q][1];const a=id?await env.DB.prepare("SELECT answer FROM answers WHERE player_id=? AND q=?").bind(id,q).first():null;out.selected=a?a.answer:null;
-    if(["stats","reveal","final"].includes(s.phase)){const {results}=await env.DB.prepare("SELECT answer,COUNT(*) n FROM answers WHERE q=? GROUP BY answer").bind(q).all();out.counts=[0,0,0,0];for(const x of results)out.counts[x.answer]=x.n;}
+    if(["stats","reveal"].includes(s.phase)){const {results}=await env.DB.prepare("SELECT answer,COUNT(*) n FROM answers WHERE q=? GROUP BY answer").bind(q).all();out.counts=[0,0,0,0];for(const x of results)out.counts[x.answer]=x.n;}
     if(["reveal","final"].includes(s.phase)){out.correct=QUESTIONS[q][2];out.explanation=QUESTIONS[q][3];}}
-   if(s.phase==="final"){const r=await leaders(env);out.leaders=r.slice(0,s.top);out.personal=r.findIndex(x=>x.id===id)>=0?{score:r.find(x=>x.id===id).score,place:r.findIndex(x=>x.id===id)+1}:null;}
+   if(s.phase==="final"){const r=finalRows||[];out.leaders=r.slice(0,s.top);const place=r.findIndex(x=>x.id===id)+1;out.personal=place>0?{score:r[place-1].score,place}:null;}
    return json(out);
   }
   if(path==="/api/export"){
@@ -65,9 +67,9 @@ async function handle(request,env){
    if(d.action==="next"&&(s.phase==="lobby"||s.phase==="reveal")&&s.q<9)await env.DB.prepare("UPDATE state SET phase='question',q=?,deadline=?,question_answer_count=0 WHERE id=1").bind(s.q+1,now+30).run();
    else if(d.action==="close"&&s.phase==="question")await env.DB.prepare("UPDATE state SET phase='stats' WHERE id=1").run();
    else if(d.action==="reveal"&&s.phase==="stats")await env.DB.prepare("UPDATE state SET phase='reveal' WHERE id=1").run();
-   else if(d.action==="final"&&s.phase==="reveal"&&s.q===9)await env.DB.prepare("UPDATE state SET phase='final' WHERE id=1").run();
+   else if(d.action==="final"&&s.phase==="reveal"&&s.q===9){const snapshot=await leaders(env);await env.DB.prepare("UPDATE state SET phase='final',final_leaders=? WHERE id=1").bind(JSON.stringify(snapshot)).run();}
    else if(d.action==="top")await env.DB.prepare("UPDATE state SET top=? WHERE id=1").bind(Math.max(1,Math.min(150,Number(d.value)||5))).run();
-   else if(d.action==="reset"){await env.DB.batch([env.DB.prepare("DELETE FROM answers"),env.DB.prepare("DELETE FROM players"),env.DB.prepare("UPDATE state SET phase='lobby',q=-1,deadline=0,player_count=0,answer_count=0,question_answer_count=0 WHERE id=1")]);}
+   else if(d.action==="reset"){await env.DB.batch([env.DB.prepare("DELETE FROM answers"),env.DB.prepare("DELETE FROM players"),env.DB.prepare("UPDATE state SET phase='lobby',q=-1,deadline=0,player_count=0,answer_count=0,question_answer_count=0,final_leaders=NULL WHERE id=1")]);}
    else return json({error:"Действие недоступно"},400);
    return json({ok:true});
   }
