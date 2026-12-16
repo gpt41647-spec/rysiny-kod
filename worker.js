@@ -50,7 +50,7 @@ async function handle(request,env){
    const finalRows=s.phase==="final"?(s.final_leaders?JSON.parse(s.final_leaders):[]):null;
    const p=s.phase==="final"?(id&&finalRows.some(x=>x.id===id)?{name:true}:null):(id?await env.DB.prepare("SELECT name FROM players WHERE id=?").bind(id).first():null);
    const out={phase:s.phase,q,deadline:s.deadline,now:Date.now()/1000,top:s.top,count:s.player_count||0,joined:!!p,answered:s.question_answer_count||0};
-   if(q>=0){out.question=QUESTIONS[q][0];out.options=QUESTIONS[q][1];const a=id?await env.DB.prepare("SELECT answer FROM answers WHERE player_id=? AND q=?").bind(id,q).first():null;out.selected=a?a.answer:null;
+   if(q>=0){out.question=QUESTIONS[q][0];out.options=QUESTIONS[q][1];const a=id&&s.phase!=="final"?await env.DB.prepare("SELECT answer FROM answers WHERE player_id=? AND q=?").bind(id,q).first():null;out.selected=a?a.answer:null;
     if(["stats","reveal"].includes(s.phase)){const {results}=await env.DB.prepare("SELECT answer,COUNT(*) n FROM answers WHERE q=? GROUP BY answer").bind(q).all();out.counts=[0,0,0,0];for(const x of results)out.counts[x.answer]=x.n;}
     if(["reveal","final"].includes(s.phase)){out.correct=QUESTIONS[q][2];out.explanation=QUESTIONS[q][3];}}
    if(s.phase==="final"){const r=finalRows||[];out.leaders=r.slice(0,s.top);const place=r.findIndex(x=>x.id===id)+1;out.personal=place>0?{score:r[place-1].score,place}:null;}
